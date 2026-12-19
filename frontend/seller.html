@@ -205,9 +205,38 @@
     if (Array.isArray(d.detail)) return d.detail.map(function (x) { return (x.loc ? x.loc.slice(-1)[0] + ": " : "") + x.msg; }).join("; ");
     return "Xatolik";
   }
-  function api(method, path, body, headers) {
-    var wake = setTimeout(function () { toast("Server uyg'onmoqda, 30–50 soniya kuting…", "warning"); }, 4000);
-    var h = Object.assign({ "Content-Type": "application/json" }, headers || {});
+  // ----- Uxlab qolgan serverni uyg'otish (Render bepul tarifi) -----
+  // Tarmoq xatosi yoki 502/503/504 bo'lsa: /health javob berguncha kutamiz (90 soniyagacha),
+  // GET va Idempotency-Key bor so'rovlarni avtomatik qayta yuboramiz.
+  var WAKE = { p: null, el: null };
+  function wakeBanner(sec) {
+    if (sec === null) { if (WAKE.el) { WAKE.el.remove(); WAKE.el = null; } return; }
+    if (!WAKE.el && document.body) {
+      WAKE.el = document.createElement("div");
+      WAKE.el.setAttribute("style", "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9999;background:#f59e0b;color:#0f172a;padding:10px 16px;border-radius:12px;font:600 12px/1.4 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:92vw;text-align:center");
+      document.body.appendChild(WAKE.el);
+    }
+    if (WAKE.el) WAKE.el.textContent = "Server ishga tushmoqda, iltimos kuting… (" + sec + " s)";
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function wakeServer() {
+    if (WAKE.p) return WAKE.p;
+    var start = Date.now();
+    function tick() { wakeBanner(Math.round((Date.now() - start) / 1000)); }
+    tick(); var iv = setInterval(tick, 1000);
+    function ping() {
+      return fetch(API + "/health", { cache: "no-store" }).then(function (r) {
+        if (r.ok) return true;
+        throw new Error("not ready");
+      }).catch(function () {
+        if (Date.now() - start > 90000) return false;
+        return sleep(3000).then(ping);
+      });
+    }
+    WAKE.p = ping().finally(function () { clearInterval(iv); wakeBanner(null); WAKE.p = null; });
+    return WAKE.p;
+  }
+  function rawApi(method, path, body, h) {
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined })
       .then(function (r) {
         return r.text().then(function (t) {
@@ -216,13 +245,32 @@
           if (!r.ok) { var err = new Error(errText(data)); err.status = r.status; throw err; }
           return data;
         });
-      })
-      .catch(function (e) {
-        if (!e.status) e = Object.assign(new Error("Serverga ulanib bo'lmadi. Internetni tekshiring."), { status: 0 });
-        throw e;
-      })
-      .finally(function () { clearTimeout(wake); });
+      });
   }
+  function isWakeErr(e) { return !e.status || e.status === 502 || e.status === 503 || e.status === 504; }
+  function api(method, path, body, headers) {
+    var h = Object.assign({ "Content-Type": "application/json" }, headers || {});
+    var safe = method === "GET" || method === "HEAD" || !!h["Idempotency-Key"] || /\/login$/.test(path);
+    return rawApi(method, path, body, h).catch(function (e) {
+      if (!isWakeErr(e) || path === "/health") {
+        if (!e.status && path === "/health") {
+          return wakeServer().then(function (ok) { if (ok) return rawApi(method, path, body, h); throw e; });
+        }
+        throw e;
+      }
+      return wakeServer().then(function (ok) {
+        if (!ok) throw Object.assign(new Error("Serverga ulanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring."), { status: 0 });
+        if (safe) return rawApi(method, path, body, h);
+        throw Object.assign(new Error("Server endi ishga tushdi. Amalni yana bir marta bajaring."), { status: 0 });
+      });
+    }).catch(function (e) {
+      if (!e.status) e = Object.assign(new Error(e.message && e.message.indexOf("Server") === 0 ? e.message : "Serverga ulanib bo'lmadi. Internetni tekshiring."), { status: 0 });
+      throw e;
+    });
+  }
+  // sahifa ochilishi bilan serverni uyg'otishni boshlaymiz
+  rawApi("GET", "/health", null, {}).catch(function () { wakeServer(); });
+
   // 400 = tekshiruv xatosi (chiqarmaydi); 401/402/403 = sessiya yoki ruxsat muammosi
   function sApi(method, path, body, extra) {
     return api(method, path, body, Object.assign({ Authorization: "Bearer " + S.token }, extra || {})).catch(function (e) {
