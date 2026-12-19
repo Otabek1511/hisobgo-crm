@@ -9,7 +9,7 @@
   <script src="i18n.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; background-color: #f8fafc; color: #0f172a; }
     .font-mono-code { font-family: 'JetBrains Mono', ui-monospace, monospace; }
@@ -20,6 +20,54 @@
   </style>
 <style>
 @media print{body *{visibility:hidden!important}#modalReceipt,#modalReceipt *{visibility:visible!important}#modalReceipt{position:absolute!important;inset:0!important;background:#fff!important;display:block!important;padding:0!important}#modalReceipt .rcpt{width:80mm;max-width:80mm;margin:0 auto;box-shadow:none!important;border-radius:0!important;padding:4mm!important}#modalReceipt .rcpt-actions{display:none!important}@page{size:80mm auto;margin:3mm}}
+</style>
+<style>
+/* ===== Kirish sahifasi: kassadan chiqayotgan chek ===== */
+.rc-desk { --ink:#1F1A3D; --paper:#FFFFFF; --desk:#DCDDEA; --brand:#4F46E5; --brand-d:#3F37C9; --rule:#B9B8CC; --muted:#5E5A78; --err:#B4232C;
+  flex:1 0 auto; background: var(--desk); display:flex; justify-content:center; align-items:flex-start; padding: 48px 16px 64px; font-family:'Onest','Inter',system-ui,sans-serif; color:var(--ink); }
+.rc-desk.hidden, .rc-desk .hidden { display:none; }
+.rc-desk *, .rc-desk *::before, .rc-desk *::after { box-sizing:border-box; }
+:where(.rc-desk) h2, :where(.rc-desk) p, :where(.rc-desk) ul { margin:0; padding:0; } :where(.rc-desk) ul { list-style:none; }
+.rc-wrap { width:100%; max-width:380px; }
+.rc-printer { height:22px; background:var(--ink); border-radius:12px 12px 6px 6px; position:relative; z-index:2; margin:0 -14px; box-shadow:0 6px 14px rgba(31,26,61,.25); }
+.rc-printer span { position:absolute; left:14px; right:14px; bottom:5px; height:4px; border-radius:2px; background:#0A0820; }
+.rc-paper { position:relative; z-index:1; margin-top:-4px; background:var(--paper); padding:28px 28px 40px;
+  -webkit-mask: linear-gradient(#000 0 0) top/100% calc(100% - 10px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom/16px 10px repeat-x;
+          mask: linear-gradient(#000 0 0) top/100% calc(100% - 10px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom/16px 10px repeat-x;
+  filter: drop-shadow(0 18px 24px rgba(31,26,61,.14)); transform-origin:top; animation: rc-print .9s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes rc-print { from { clip-path: inset(0 0 100% 0); transform: translateY(-12px); } to { clip-path: inset(0 0 0 0); transform:none; } }
+@media (prefers-reduced-motion: reduce) { .rc-paper { animation:none; } }
+.rc-head { text-align:center; }
+.rc-mark { width:44px; height:44px; margin:0 auto 14px; border-radius:12px; background:var(--brand); color:#fff; font-weight:800; font-size:22px; display:flex; align-items:center; justify-content:center; }
+.rc-title { font-size:22px; line-height:1.25; font-weight:700; letter-spacing:-.01em; }
+.rc-sub { margin-top:8px; font-size:14px; line-height:1.5; color:var(--muted); }
+.rc-time { margin-top:6px; font-family:'JetBrains Mono',ui-monospace,monospace; font-size:12px; color:var(--muted); min-height:1em; }
+.rc-rule { border:0; border-top:2px dashed var(--rule); margin:22px -6px; }
+.rc-form { display:flex; flex-direction:column; }
+.rc-label { font-size:14px; font-weight:600; margin:14px 0 6px; }
+.rc-label:first-child { margin-top:0; }
+.rc-input { width:100%; font:inherit; font-size:16px; color:var(--ink); background:#F6F6FA; border:1.5px solid transparent; border-bottom-color:var(--rule); border-radius:8px 8px 2px 2px; padding:12px 14px; transition:border-color .15s, background .15s; }
+.rc-input:hover { background:#F0F0F6; }
+.rc-input:focus { outline:none; background:#fff; border-color:var(--brand); border-radius:8px; }
+.rc-pw { position:relative; }
+.rc-pw .rc-input { padding-right:104px; }
+.rc-eye { position:absolute; right:6px; top:50%; transform:translateY(-50%); font:inherit; font-size:13px; font-weight:600; color:var(--brand); background:none; border:0; padding:8px 10px; border-radius:6px; cursor:pointer; }
+.rc-eye:hover { background:#ECEBFD; }
+.rc-eye:focus-visible, .rc-btn:focus-visible { outline:3px solid #A5A1F5; outline-offset:2px; }
+.rc-caps { margin-top:6px; font-size:13px; font-weight:600; color:#8A5A00; }
+.rc-btn { margin-top:24px; font:inherit; font-size:16px; font-weight:700; color:#fff; background:var(--brand); border:0; border-radius:10px; padding:14px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition:background .15s; }
+.rc-btn:hover { background:var(--brand-d); }
+.rc-btn:disabled { cursor:progress; opacity:.85; }
+.rc-btn.is-busy::before { content:""; width:16px; height:16px; border-radius:50%; border:2.5px solid rgba(255,255,255,.4); border-top-color:#fff; animation:rc-spin .7s linear infinite; }
+@keyframes rc-spin { to { transform:rotate(360deg); } }
+.rc-btn-ok { background:#047857; } .rc-btn-ok:hover { background:#065F46; }
+.rc-error { margin:0 0 18px; padding:12px 14px; border-left:4px solid var(--err); background:#FBEDEE; color:var(--err); font-size:14px; line-height:1.45; font-weight:600; border-radius:0 8px 8px 0; }
+.rc-error.hidden { display:none; }
+.rc-note { font-size:13px; line-height:1.55; color:var(--muted); text-align:center; }
+.rc-checks { margin-top:14px; font-size:13px; line-height:1.4; display:flex; flex-direction:column; gap:4px; }
+.rc-checks li { color:var(--muted); }
+.rc-checks li.text-emerald-700 { color:#047857; }
+@media (max-width:420px) { .rc-desk { padding-top:28px; } .rc-paper { padding:24px 20px 36px; } .rc-printer { margin:0 -8px; } }
 </style>
 </head>
 <body class="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -152,45 +200,53 @@
   <div id="toastBox" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
 
   <!-- ===== KIRISH ===== -->
-  <main id="viewLogin" class="hidden flex-1 max-w-md w-full mx-auto px-4 py-10">
-    <div class="bg-white rounded-3xl border border-slate-200/90 shadow-lg p-6 sm:p-8">
-      <div id="loginStepCredentials" class="space-y-5">
-        <div>
-          <h2 class="text-xl font-bold">Do'kon hisobiga kirish</h2>
-          <p class="text-xs text-slate-500 mt-1">Login va parolni kiriting. Birinchi marta kirayotgan bo'lsangiz, Superadmin bergan bir martalik parolni (OTP) kiriting.</p>
+  <main id="viewLogin" class="hidden flex-1 w-full rc-desk">
+    <div class="rc-wrap">
+      <div class="rc-printer" aria-hidden="true"><span></span></div>
+      <div class="rc-paper">
+        <div id="loginStepCredentials">
+          <div class="rc-head">
+            <div class="rc-mark" aria-hidden="true">H</div>
+            <h2 class="rc-title">Do'kon hisobiga kirish</h2>
+            <p class="rc-time" id="rcTime" aria-hidden="true"></p>
+          </div>
+          <hr class="rc-rule">
+          <div id="loginError" class="hidden rc-error" role="alert"></div>
+          <form id="formLogin" class="rc-form">
+            <label for="inLogin" class="rc-label">Login</label>
+            <input id="inLogin" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" class="rc-input">
+            <label for="inPassword" class="rc-label">Parol</label>
+            <div class="rc-pw">
+              <input id="inPassword" type="password" required autocomplete="current-password" class="rc-input">
+              <button type="button" class="rc-eye" data-eye="inPassword" aria-label="Parolni ko'rsatish" aria-pressed="false">Ko'rsatish</button>
+            </div>
+            <p class="rc-caps hidden" data-caps-for="inPassword">Caps Lock yoqilgan</p>
+            <button type="submit" class="rc-btn" id="btnLoginSubmit"><span class="rc-btn-text">Kirish</span></button>
+          </form>
+          <hr class="rc-rule">
+          <p class="rc-note">Birinchi marta kiryapsizmi? Superadmin bergan bir martalik parolni kiriting, keyin o'zingizning doimiy parolingizni o'rnatasiz.</p>
         </div>
-        <div id="loginError" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium"></div>
-        <form id="formLogin" class="space-y-4">
-          <div>
-            <label for="inLogin" class="block text-xs font-semibold text-slate-700 mb-1">Login</label>
-            <input id="inLogin" type="text" required autocomplete="username" autocapitalize="none" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <div>
-            <label for="inPassword" class="block text-xs font-semibold text-slate-700 mb-1">Parol</label>
-            <input id="inPassword" type="password" required autocomplete="current-password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-sm transition">Kirish →</button>
-        </form>
-      </div>
 
-      <div id="loginStepChange" class="hidden space-y-5">
-        <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-          <div class="font-bold">Yangi doimiy parol o'rnating</div>
-          <p class="mt-0.5">Bir martalik parol aniqlandi. Davom etish uchun yangi kuchli parol kiriting.</p>
+        <div id="loginStepChange" class="hidden">
+          <div class="rc-head">
+            <div class="rc-mark" aria-hidden="true">H</div>
+            <h2 class="rc-title">Yangi parol o'rnating</h2>
+            <p class="rc-sub">Bir martalik parol qabul qilindi. Endi faqat o'zingiz biladigan doimiy parol kiriting.</p>
+          </div>
+          <hr class="rc-rule">
+          <form id="formChange" class="rc-form">
+            <label for="inNewPw" class="rc-label">Yangi parol</label>
+            <div class="rc-pw">
+              <input id="inNewPw" type="password" required autocomplete="new-password" class="rc-input">
+              <button type="button" class="rc-eye" data-eye="inNewPw" aria-label="Parolni ko'rsatish" aria-pressed="false">Ko'rsatish</button>
+            </div>
+            <label for="inNewPw2" class="rc-label">Parolni takrorlang</label>
+            <input id="inNewPw2" type="password" required autocomplete="new-password" class="rc-input">
+            <ul id="pwChecklist" class="rc-checks"></ul>
+            <div id="changeError" class="hidden rc-error" role="alert"></div>
+            <button type="submit" class="rc-btn rc-btn-ok">Parolni saqlash va kirish</button>
+          </form>
         </div>
-        <form id="formChange" class="space-y-4">
-          <div>
-            <label for="inNewPw" class="block text-xs font-semibold text-slate-700 mb-1">Yangi parol</label>
-            <input id="inNewPw" type="password" required autocomplete="new-password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <div>
-            <label for="inNewPw2" class="block text-xs font-semibold text-slate-700 mb-1">Yangi parolni tasdiqlang</label>
-            <input id="inNewPw2" type="password" required autocomplete="new-password" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          </div>
-          <ul id="pwChecklist" class="text-xs text-slate-600 space-y-1"></ul>
-          <div id="changeError" class="hidden text-xs font-semibold text-rose-600"></div>
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-sm transition">Parolni saqlash va kirish →</button>
-        </form>
       </div>
     </div>
   </main>
@@ -1893,6 +1949,40 @@
     }
 
     document.addEventListener("DOMContentLoaded", init);
+  })();
+  </script>
+  <script>
+  /* Kirish sahifasi: parolni ko'rsatish, Caps Lock, "kirilmoqda" holati, jonli sana */
+  (function () {
+    function $(id) { return document.getElementById(id); }
+    document.querySelectorAll("[data-eye]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var inp = $(b.getAttribute("data-eye")), show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        b.textContent = show ? "Yashirish" : "Ko'rsatish";
+        b.setAttribute("aria-pressed", show ? "true" : "false");
+        b.setAttribute("aria-label", show ? "Parolni yashirish" : "Parolni ko'rsatish");
+        inp.focus();
+      });
+    });
+    document.querySelectorAll("[data-caps-for]").forEach(function (p) {
+      var inp = $(p.getAttribute("data-caps-for"));
+      function chk(e) { if (e.getModifierState) p.classList.toggle("hidden", !e.getModifierState("CapsLock")); }
+      inp.addEventListener("keyup", chk); inp.addEventListener("keydown", chk);
+      inp.addEventListener("blur", function () { p.classList.add("hidden"); });
+    });
+    var btn = $("btnLoginSubmit"), txt = btn.querySelector(".rc-btn-text");
+    function busy(on) { btn.disabled = on; btn.classList.toggle("is-busy", on); txt.textContent = on ? "Kirilmoqda…" : "Kirish"; }
+    $("formLogin").addEventListener("submit", function () { if ($("inLogin").value.trim() && $("inPassword").value) busy(true); }, true);
+    new MutationObserver(function () {
+      if (!$("loginError").classList.contains("hidden") || $("viewLogin").classList.contains("hidden") || $("loginStepCredentials").classList.contains("hidden")) busy(false);
+    }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["class"] });
+    function tick() {
+      var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+      $("rcTime").textContent = p(d.getDate()) + "." + p(d.getMonth() + 1) + "." + d.getFullYear() + "  " + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+    tick(); setInterval(tick, 15000);
+    if (!$("viewLogin").classList.contains("hidden")) setTimeout(function () { $("inLogin").focus(); }, 300);
   })();
   </script>
 </body>
