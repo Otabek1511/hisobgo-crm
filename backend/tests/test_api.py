@@ -461,3 +461,135 @@ def test_employees_salary_and_advance():
         assert c.get("/api/store/stock-entries", headers=other).json() == []
         c.delete("/api/superadmin/stores/emp1", headers=SA)
         c.delete("/api/superadmin/stores/emp2", headers=SA)
+
+
+def test_report_offer_window():
+    import reports
+    import telegram_bot as tg
+
+    kinds = lambda d: [o["kind"] for o in reports.offers(d)]  # noqa: E731
+    assert kinds(date(2026, 12, 28)) == [] and kinds(date(2027, 1, 1)) == []
+    assert kinds(date(2026, 12, 29)) == ["month", "year"] == kinds(date(2026, 12, 31))
+    assert kinds(date(2026, 11, 27)) == [] and kinds(date(2026, 11, 28)) == ["month"]
+    assert kinds(date(2027, 2, 26)) == ["month"] and kinds(date(2028, 2, 26)) == []  # kabisa yili
+    # bot taklifni bir marta, aynan 2 kun qolganda yuboradi
+    assert "/yillik" in tg.offer_message(date(2026, 12, 29))
+    assert "/oylik" in tg.offer_message(date(2026, 11, 28)) and "/yillik" not in tg.offer_message(date(2026, 11, 28))
+    assert tg.offer_message(date(2026, 12, 28)) is None and tg.offer_message(date(2026, 12, 30)) is None
+    # oy oxirida joriy davr, boshqa kunlarda oxirgi tugagan davr
+    assert reports.default_period("month", date(2026, 12, 30)) == (2026, 12)
+    assert reports.default_period("month", date(2027, 1, 1)) == (2026, 12)
+    assert reports.default_period("year", date(2027, 1, 1)) == (2026, None)
+    assert reports.default_period("year", date(2026, 11, 29)) == (2025, None)
+
+
+def test_period_report(monkeypatch):
+    import io
+    from datetime import datetime, timezone
+
+    from openpyxl import load_workbook
+    from sqlalchemy import select
+
+    import telegram_bot as tg
+    from db import SessionLocal
+    from models import Expense, SaleItem, SaleReceipt, StoreTenant, TelegramLink
+
+    sent, docs = [], []
+    monkeypatch.setattr(tg, "send", lambda bot, chat_id, text: sent.append((chat_id, text)) or True)
+    monkeypatch.setattr(tg, "send_document", lambda bot, chat_id, name, content, caption: docs.append((chat_id, name, content, caption)) or True)
+    monkeypatch.setattr(tg, "today_local", lambda: date(2026, 12, 29))
+
+    def board(content):
+        return [str(x) for r in load_workbook(io.BytesIO(content))["Dashboard"].iter_rows(values_only=True) for x in r if x is not None]
+
+    def summary(content):
+        rows = load_workbook(io.BytesIO(content))["Umumiy"].iter_rows(values_only=True)
+        return {r[0]: r[1:] for r in rows if r[0]}
+
+    with TestClient(app) as c:
+        H = _login_store(c, "rep1")
+        other = _login_store(c, "rep2")
+        with SessionLocal() as db:
+            sid = db.scalar(select(StoreTenant.id).where(StoreTenant.login == "rep1"))
+
+            def sale(code, when, total, profit, method="Naqd", refunded=0, full=False, seller="", name="Sut", qty=2, back=0):
+                r = SaleReceipt(store_id=sid, receipt_code=code, payment_method=method, total_uzs=total, profit_uzs=profit, seller_name=seller,
+                                created_at=when, refunded_uzs=refunded, refunded_at=when if full else None)
+                db.add(r)
+                db.flush()
+                db.add(SaleItem(receipt_id=r.id, store_id=sid, sku=name, name=name, qty=qty, line_total_uzs=total + refunded, refunded_qty=back))
+
+            utc = timezone.utc
+            sale("R1", datetime(2026, 11, 30, 18, 59, tzinfo=utc), 1000, 400)                       # 30-noyabr 23:59 Toshkent
+            sale("R0", datetime(2026, 11, 10, 8, 0, tzinfo=utc), 4000, 800)                         # taqqoslash: 1–29-noyabr
+            sale("R2", datetime(2026, 11, 30, 19, 0, tzinfo=utc), 5000, 2000)                       # 1-dekabr 00:00 Toshkent
+            sale("R3", datetime(2026, 12, 15, 8, 0, tzinfo=utc), 3000, 1000, "Click/Payme", refunded=3000, seller="Lola", back=1)
+            sale("R4", datetime(2026, 12, 16, 8, 0, tzinfo=utc), 0, 0, refunded=9000, full=True, back=2)
+            sale("R5", datetime(2026, 12, 20, 8, 0, tzinfo=utc), 2000, 500, name="=1+1")
+            sale("R6", datetime(2025, 12, 31, 19, 0, tzinfo=utc), 700, 100)                         # 1-yanvar 2026 Toshkent
+            db.add(Expense(store_id=sid, amount_uzs=1500, category="Ijara", spent_on=date(2026, 12, 5)))
+            db.add(Expense(store_id=sid, amount_uzs=200, category="Transport", spent_on=date(2026, 3, 5)))
+            db.add(TelegramLink(store_id=sid, bot="report", chat_id=777, chat_title="Ega"))
+            db.commit()
+
+        assert [o["title"] for o in c.get("/api/store/dashboard", headers=H).json()["report_offers"]] == ["Dekabr 2026", "2026 yil"]
+        r = c.get("/api/store/report?period=month&year=2026&month=12", headers=H)
+        assert r.status_code == 200, r.text
+        assert "hisobot-oylik-2026-12.xlsx" in r.headers["content-disposition"]
+        s = summary(r.content)
+        assert s["Cheklar soni"][:2] == (3, 1)  # 30-noyabr cheki kirmaydi: 29 kun 29 kun bilan solishtiriladi
+        assert s["Tushum, so'm"] == (10000, 4000, "+150.0%")
+        assert s["Sof foyda (tannarx ayirilgan), so'm"][:2] == (3500, 800)
+        assert s["Toza foyda (xarajatdan keyin), so'm"][:2] == (2000, 800)
+        assert s["Qaytarilgan tovarlar summasi, so'm"][0] == 12000
+        assert s["Click/Payme"][:2] == (1, 3000) and s["Lola"][:2] == (1, 3000) and s["Do'kon egasi"][:2] == (2, 7000)
+        assert any(str(k).startswith("Dastlabki: 29.12.2026") for k in s)
+        b = board(r.content)
+        assert load_workbook(io.BytesIO(r.content)).sheetnames == ["Dashboard", "Umumiy", "Kunlar", "Tovarlar"]
+        assert "• Tushum 10 000 so'm, 3 ta chek. O'tgan oyga (01.11–29.11) nisbatan 150.0% ko'p." in b
+        assert "• Eng yaxshi kun: 01.12.2026, tushum 5 000 so'm." in b and "• Eng ko'p sotilgan tovar: Sut, 3 dona." in b
+        assert "• Eng katta xarajat: Ijara, 1 500 so'm (barcha xarajatlarning 100.0% qismi)." in b
+        assert len(load_workbook(io.BytesIO(r.content))["Dashboard"]._charts) == 4
+        # oylik raqamlar paneldagi bilan bir xil
+        d = c.get("/api/store/dashboard?period=month&year=2026&month=12", headers=H).json()
+        assert (d["revenue_uzs"], d["profit_uzs"], d["net_profit_uzs"]) == (10000, 3500, 2000)
+        wb = load_workbook(io.BytesIO(r.content))
+        assert wb["Kunlar"].max_row == 31  # sarlavha + 29 kun + jami
+        assert [x.value for x in wb["Kunlar"][31]] == ["Jami", 3, 10000, 3500, 1500, 2000]
+        goods = {x[0].value: (x[1].value, x[2].value) for x in wb["Tovarlar"].iter_rows(min_row=2)}
+        assert goods["Sut"] == (3, 8000) and goods["=1+1"] == (2, 2000)
+        assert all(x[0].data_type == "s" for x in wb["Tovarlar"].iter_rows(min_row=2))  # nom formulaga aylanmaydi
+
+        y = summary(c.get("/api/store/report?period=year&year=2026", headers=H).content)
+        assert y["Tushum, so'm"][0] == 15700 and y["Xarajatlar, so'm"][0] == 1700
+
+        # boshqa do'kon ma'lumotlari aralashmaydi, noto'g'ri davr rad etiladi
+        assert summary(c.get("/api/store/report?period=month&year=2026&month=12", headers=other).content)["Tushum, so'm"][0] == 0
+        assert "• Bu davrda savdo bo'lmadi." in board(c.get("/api/store/report?period=year&year=2025", headers=other).content)
+        for bad in ("period=month&year=2026", "period=month&year=2026&month=13", "period=month&year=2027&month=1", "period=year&year=2019", "period=week&year=2026"):
+            assert c.get("/api/store/report?" + bad, headers=H).status_code in (400, 422), bad
+        assert c.get("/api/store/report?period=year&year=2026").status_code == 401
+
+        # 20:00 dagi jadval: kunlik hisobotdan keyin taklif, so'ng buyruq bilan fayl
+        assert c.post("/api/internal/daily-report", headers={"X-Cron-Key": "cronkey"}).status_code == 200
+        mine = [t for chat, t in sent if chat == 777]
+        assert len(mine) == 2 and "/oylik" in mine[1] and "/yillik" in mine[1]
+        W = {"X-Telegram-Bot-Api-Secret-Token": "whsecret"}
+        for cmd in ("/oylik", "/yillik"):
+            c.post("/api/telegram/report", json={"message": {"text": cmd, "chat": {"id": 777}}}, headers=W)
+        assert [x[1] for x in docs] == ["hisobot-oylik-2026-12.xlsx", "hisobot-yillik-2026.xlsx"] and "10 000 so'm" in docs[0][3]
+        assert all("Qisqa xulosa" in x[3] and len(x[3]) <= 1024 for x in docs)
+        c.post("/api/telegram/report", json={"message": {"text": "/oylik", "chat": {"id": 888}}}, headers=W)
+        assert len(docs) == 2 and "ulaning" in sent[-1][1]  # ulanmagan chatga hisobot berilmaydi
+
+        # oy tugagach yakuniy hisobot; oddiy kunda taklif yo'q
+        monkeypatch.setattr(tg, "today_local", lambda: date(2027, 1, 1))
+        assert c.get("/api/store/dashboard", headers=H).json()["report_offers"] == []
+        c.post("/api/telegram/report", json={"message": {"text": "/oylik", "chat": {"id": 777}}}, headers=W)
+        assert docs[-1][1] == "hisobot-oylik-2026-12.xlsx" and "Yakuniy" in docs[-1][3]
+        assert "O'tgan oyga nisbatan 100.0% ko'p" in docs[-1][3]  # tugagan oy to'liq oy bilan: 5000
+        c.patch("/api/superadmin/stores/rep1/block", headers=SA)
+        c.post("/api/telegram/report", json={"message": {"text": "/oylik", "chat": {"id": 777}}}, headers=W)
+        assert len(docs) == 3 and "obuna faol emas" in sent[-1][1]
+        c.delete("/api/superadmin/stores/rep1", headers=SA)
+        c.delete("/api/superadmin/stores/rep2", headers=SA)

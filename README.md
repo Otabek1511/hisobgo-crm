@@ -16,6 +16,7 @@ HisobGo — chakana savdo uchun CRM va POS tizimi. U ko'p do'konli (Multi-Tenant
    - **Kassa (POS Terminal):** Shtrixkod / nom bo'yicha qidiruv, savat, chegirma, mijoz tanlash, Naqd / Karta / Click-Payme / **Nasiya** to'lov turlari va chek chiqarish.
    - **Tovarlar va Ombor:** Katalog, SKU, kelish va sotuv narxlari, marja hisobi va har bir kirimning sana-soati.
    - **Mijozlar va Nasiya (CRM):** Mijozlar ro'yxati va nasiya qarzlarini so'ndirish.
+   - **Oylik va yillik hisobot:** Oy tugashiga 2 kun qolganda panelda taklif chiqadi; «Ko'rsatkichlar»da istalgan oy yoki yilni tanlab Excel hisobot olinadi: dashboard, qisqa xulosa va batafsil jadvallar (`backend/reports.py`).
    - **Xodimlar:** Ism, familiya, telefon, oylik va olingan avans.
 
 ## Ishga tushirish
@@ -42,13 +43,13 @@ docker compose up --build
 |---|---|
 | Superadmin (`X-Superadmin-Key`, ixtiyoriy `X-Superadmin-TOTP`) | `/api/superadmin/stores` (GET/POST), `.../{login}/block`, `.../subscription`, `.../reset-otp`, DELETE, `/api/superadmin/audit-logs` |
 | Autentifikatsiya | `/api/auth/login`, `/api/auth/change-initial-password` (5 ta xato urinishdan keyin 15 daqiqa blok) |
-| Do'kon (Bearer JWT, har so'rovda status/obuna tekshiriladi) | `/api/store/products` (PATCH/DELETE `/{sku}` — tahrirlash/o'chirish), `/customers` (PATCH/DELETE `/{id}`), `/employees` (ism, familiya, telefon, oylik, avans), `/sales` (`limit`, `offset`, `q`; `Idempotency-Key` sarlavhasi takroriy yozuvdan himoya qiladi), `GET /sales/{chek}`, `POST /sales/{chek}/refund` (to'liq yoki qisman), `/export/{sales\|products\|customers}` (CSV), `/change-password`, `/logout`, `/dashboard` |
+| Do'kon (Bearer JWT, har so'rovda status/obuna tekshiriladi) | `/api/store/products` (PATCH/DELETE `/{sku}` — tahrirlash/o'chirish), `/customers` (PATCH/DELETE `/{id}`), `/employees` (ism, familiya, telefon, oylik, avans), `/sales` (`limit`, `offset`, `q`; `Idempotency-Key` sarlavhasi takroriy yozuvdan himoya qiladi), `GET /sales/{chek}`, `POST /sales/{chek}/refund` (to'liq yoki qisman), `/export/{sales\|products\|customers}` (CSV), `/report?period=month\|year&year=&month=` (Excel hisobot), `/change-password`, `/logout`, `/dashboard` |
 
 ## Telegram botlar
 
 Ikkita bot (BotFather'da alohida yaratiladi):
 - **Sotuv boti** — har bir sotuvda ulangan omborchi(lar)ga xabar yuboradi (tovar, soni, ombordagi qoldiq; kam qolsa ogohlantirish).
-- **Hisobot boti** — har kuni 20:00 (Toshkent) da egaga kunlik hisobot: cheklar soni, tushum, foyda, to'lov turlari, nasiya, eng ko'p sotilganlar, kam qolgan tovarlar. `/hisobot` buyrug'i bilan istalgan vaqtda olish mumkin.
+- **Hisobot boti** — har kuni 20:00 (Toshkent) da egaga kunlik hisobot: cheklar soni, tushum, foyda, to'lov turlari, nasiya, eng ko'p sotilganlar, kam qolgan tovarlar. `/hisobot` buyrug'i bilan istalgan vaqtda olish mumkin. Oy tugashiga 2 kun qolganda bot oylik (dekabrda yillik ham) hisobotni taklif qiladi: `/oylik` va `/yillik` Excel fayl yuboradi (oy oxirida joriy davr, boshqa kunlarda oxirgi tugagan davr).
 
 Sozlash (Render → `hisobgo-api` → Environment): `SALES_BOT_TOKEN`, `REPORT_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `CRON_KEY`. Keyin `admin.html` da **Webhooklarni sozlash** tugmasini bosing. Do'kon egasi CRM → **Botlar** bo'limidan bir martalik kod (15 daqiqa) oladi va Telegram'da `/start KOD` yuboradi (shaxsiy chat yoki guruh).
 

@@ -2,7 +2,8 @@
 
 Ikki bot (har biri alohida token):
   sales  — har bir sotuvda ulangan omborchilarga xabar yuboradi
-  report — har kuni 20:00 (Toshkent) da do'kon egasiga kunlik hisobot yuboradi
+  report — har kuni 20:00 (Toshkent) da do'kon egasiga kunlik hisobot yuboradi;
+           oy tugashiga 2 kun qolganda oylik (dekabrda yillik ham) hisobotni taklif qiladi
 
 Chatni ulash: do'kon egasi CRM'dan bir martalik kod oladi, Telegram'da botga
 `/start KOD` yuboradi.
@@ -19,12 +20,13 @@ import httpx
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+import reports
 from db import SessionLocal
 from models import Customer, LinkCode, Product, SaleItem, SaleReceipt, StoreTenant, TelegramLink
 
 log = logging.getLogger("hisobgo.telegram")
 
-TZ = timezone(timedelta(hours=5))  # O'zbekiston (yozgi/qishki vaqt yo'q)
+TZ = reports.TZ
 BOTS = ("sales", "report")
 TOKENS = {"sales": os.getenv("SALES_BOT_TOKEN", "").strip(), "report": os.getenv("REPORT_BOT_TOKEN", "").strip()}
 _TOKEN_RE = re.compile(r"^\d{6,}:[A-Za-z0-9_-]{30,}$")
@@ -46,7 +48,7 @@ def token_format_ok(bot: str) -> bool:
     return bool(_TOKEN_RE.match(TOKENS.get(bot, "")))
 
 
-def api_call(bot: str, method: str, payload: dict | None = None) -> dict | None:
+def api_call(bot: str, method: str, payload: dict | None = None, files: dict | None = None) -> dict | None:
     token = TOKENS.get(bot)
     if not token:
         return None
@@ -55,7 +57,7 @@ def api_call(bot: str, method: str, payload: dict | None = None) -> dict | None:
     data = None
     for attempt in (1, 2):
         try:
-            r = httpx.post(url, json=payload or {}, timeout=timeout)
+            r = httpx.post(url, data=payload, files=files, timeout=timeout) if files else httpx.post(url, json=payload or {}, timeout=timeout)
             data = r.json()
         except Exception as exc:  # token URL da bo'lgani uchun xabar matnini loglamaymiz
             _last_error[bot] = type(exc).__name__
@@ -79,6 +81,14 @@ def send(bot: str, chat_id: int, text: str) -> bool:
     data = api_call(bot, "sendMessage", {
         "chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True,
     })
+    return bool(data and data.get("ok"))
+
+
+def send_document(bot: str, chat_id: int, filename: str, content: bytes, caption: str) -> bool:
+    data = api_call(
+        bot, "sendDocument", {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"},
+        files={"document": (filename, content, reports.XLSX_MIME)},
+    )
     return bool(data and data.get("ok"))
 
 
@@ -122,7 +132,11 @@ def setup_webhooks(public_url: str) -> dict:
         if ok:
             commands = [{"command": "start", "description": "Do'konga ulanish"}, {"command": "stop", "description": "Ulanishni o'chirish"}]
             if bot == "report":
-                commands.append({"command": "hisobot", "description": "Bugungi hisobot"})
+                commands += [
+                    {"command": "hisobot", "description": "Bugungi hisobot"},
+                    {"command": "oylik", "description": "Oylik hisobot (Excel)"},
+                    {"command": "yillik", "description": "Yillik hisobot (Excel)"},
+                ]
             api_call(bot, "setMyCommands", {"commands": commands})
         err = None
         if not ok:
@@ -267,8 +281,44 @@ def build_daily_report(db: Session, store: StoreTenant, day: date) -> str:
     return head + body + tail
 
 
+# ---------------------------------------------------------------------------
+# Oylik / yillik hisobot
+# ---------------------------------------------------------------------------
+def offer_message(day: date) -> str | None:
+    """Oy tugashiga roppa-rosa 2 kun qolganda bir marta yuboriladigan taklif."""
+    if reports.days_left(day) != reports.OFFER_DAYS_LEFT:
+        return None
+    lines = [
+        f"• {o['title']} hisoboti: {'/oylik' if o['kind'] == 'month' else '/yillik'}" for o in reports.offers(day)
+    ]
+    what = "Oylik va yillik hisobotni" if len(lines) > 1 else "Oylik hisobotni"
+    return (
+        f"🗓 <b>Oy tugashiga {reports.OFFER_DAYS_LEFT} kun qoldi.</b>\n{what} Excel faylda chiqarib beraymi? Buyruqni bosing:\n\n"
+        + "\n".join(lines)
+        + "\n\nHozir olsangiz, bugungacha bo'lgan savdo kiradi. Oy tugagach shu buyruq yakuniy hisobotni beradi."
+    )
+
+
+def send_period_report(db: Session, store: StoreTenant, chat_id: int, kind: str) -> bool:
+    today = today_local()
+    year, month = reports.default_period(kind, today)
+    r = reports.build(db, store, kind, year, month, today)
+    c = r["current"]
+    caption = (
+        f"📊 <b>{'Yillik' if kind == 'year' else 'Oylik'} hisobot: {r['title']}</b>\n{_e(store.name)}\n{reports.status_text(r)}\n\n"
+        f"🧾 Cheklar: <b>{c['receipts']}</b>\n💰 Tushum: <b>{uzs(c['revenue'])}</b>\n📈 Sof foyda: <b>{uzs(c['profit'])}</b>\n"
+        f"💸 Xarajat: <b>{uzs(c['expenses'])}</b>\n✅ Toza foyda: <b>{uzs(c['net'])}</b>"
+    )
+    for line in ["\n\n📝 <b>Qisqa xulosa</b>"] + [f"\n• {_e(x)}" for x in reports.summary(r)]:
+        if len(caption) + len(line) > 1000:  # Telegram fayl izohini 1024 belgi bilan cheklaydi
+            break
+        caption += line
+    return send_document("report", chat_id, reports.filename(r), reports.to_xlsx(r), caption)
+
+
 def send_daily_reports(db: Session) -> dict:
     day = today_local()
+    offer = offer_message(day)
     sent = failed = stores_count = 0
     for store in db.scalars(select(StoreTenant)).all():
         if not _is_active(store):
@@ -281,6 +331,8 @@ def send_daily_reports(db: Session) -> dict:
         for link in links:
             if send("report", link.chat_id, text):
                 sent += 1
+                if offer:
+                    send("report", link.chat_id, offer)
             else:
                 failed += 1
     return {"day": day.isoformat(), "stores": stores_count, "sent": sent, "failed": failed}
@@ -291,7 +343,7 @@ def send_daily_reports(db: Session) -> dict:
 # ---------------------------------------------------------------------------
 HELP = {
     "sales": "👋 Bu <b>Sotuv boti</b>: har bir sotuvda omborga xabar yuboradi.\n\nUlash uchun HisobGo CRM → «Botlar» bo'limidan kod oling va <code>/start KOD</code> yuboring.",
-    "report": "👋 Bu <b>Hisobot boti</b>: har kuni 20:00 da kunlik savdo hisobotini yuboradi.\n\nUlash uchun HisobGo CRM → «Botlar» bo'limidan kod oling va <code>/start KOD</code> yuboring.",
+    "report": "👋 Bu <b>Hisobot boti</b>: har kuni 20:00 da kunlik savdo hisobotini yuboradi, oy tugashiga 2 kun qolganda oylik hisobotni taklif qiladi.\n\nUlash uchun HisobGo CRM → «Botlar» bo'limidan kod oling va <code>/start KOD</code> yuboring.",
 }
 ROLE_TEXT = {"sales": "sotuv xabarlari", "report": "kunlik hisobot (20:00)"}
 
@@ -346,3 +398,16 @@ def handle_update(db: Session, bot: str, update: dict) -> None:
             store = db.get(StoreTenant, link.store_id)
             if store:
                 send(bot, chat_id, build_daily_report(db, store, today_local()))
+    elif cmd in ("/oylik", "/yillik") and bot == "report":
+        links = db.scalars(select(TelegramLink).where(TelegramLink.bot == bot, TelegramLink.chat_id == chat_id)).all()
+        if not links:
+            send(bot, chat_id, "Avval do'konga ulaning: /start KOD")
+            return
+        for link in links:
+            store = db.get(StoreTenant, link.store_id)
+            if not store:
+                continue
+            if not _is_active(store):
+                send(bot, chat_id, f"{_e(store.name)}: obuna faol emas, hisobot berilmaydi.")
+            elif not send_period_report(db, store, chat_id, "month" if cmd == "/oylik" else "year"):
+                send(bot, chat_id, "❌ Hisobot faylini yuborib bo'lmadi. Birozdan keyin qayta urinib ko'ring.")

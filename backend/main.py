@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db import engine, get_db
+import reports
 import telegram_bot as tg
 from models import (
     Base, Customer, Employee, EmployeeAdvance, Expense, Product, SaleItem, SaleReceipt,
@@ -1391,7 +1392,26 @@ def dashboard(period: str = "week", year: int | None = None, month: int | None =
         "debtor_count": int(debtor_count),
         "customer_count": int(customer_count),
         "low_stock": [product_out(p) for p in low_products],
+        "report_offers": reports.offers(tg.today_local()),
     }
+
+
+@app.get("/api/store/report")
+def period_report(
+    period: Literal["month", "year"], year: int, month: int | None = None,
+    store: StoreTenant = Depends(current_store), db: Session = Depends(get_db),
+):
+    """Oylik yoki yillik hisobot (Excel). Tugamagan davr uchun bugungi holat, 'Dastlabki' belgisi bilan."""
+    today = tg.today_local()
+    if period == "month" and (month is None or not 1 <= month <= 12):
+        raise HTTPException(status_code=400, detail="Oy 1 dan 12 gacha bo'lishi kerak")
+    if not reports.MIN_YEAR <= year <= today.year or reports.bounds(period, year, month)[0] > today:
+        raise HTTPException(status_code=400, detail="Bu davr hali boshlanmagan yoki noto'g'ri")
+    r = reports.build(db, store, period, year, month if period == "month" else None, today)
+    return Response(
+        content=reports.to_xlsx(r), media_type=reports.XLSX_MIME,
+        headers={"Content-Disposition": f'attachment; filename="{reports.filename(r)}"'},
+    )
 
 
 # ---------------------------------------------------------------------------
