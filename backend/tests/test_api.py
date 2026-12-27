@@ -463,7 +463,9 @@ def test_employees_salary_and_advance():
         c.delete("/api/superadmin/stores/emp2", headers=SA)
 
 
-def test_report_offer_window():
+def test_report_offer_window(monkeypatch):
+    from datetime import datetime
+
     import reports
     import telegram_bot as tg
 
@@ -472,10 +474,18 @@ def test_report_offer_window():
     assert kinds(date(2026, 12, 29)) == ["month", "year"] == kinds(date(2026, 12, 31))
     assert kinds(date(2026, 11, 27)) == [] and kinds(date(2026, 11, 28)) == ["month"]
     assert kinds(date(2027, 2, 26)) == ["month"] and kinds(date(2028, 2, 26)) == []  # kabisa yili
-    # bot taklifni bir marta, aynan 2 kun qolganda yuboradi
-    assert "/yillik" in tg.offer_message(date(2026, 12, 29))
+    # bot taklifi: matn hisobot qachon ketganiga mos
+    at = lambda *a: monkeypatch.setattr(tg, "now_local", lambda: datetime(*a, tzinfo=tg.TZ))  # noqa: E731
+    at(2026, 12, 29, 20)
+    assert "/yillik" in tg.offer_message(date(2026, 12, 29)) and "2 kun qoldi" in tg.offer_message(date(2026, 12, 29))
+    at(2026, 12, 30, 9)  # server ertalab uyg'ondi
+    assert "1 kun qoldi" in tg.offer_message(date(2026, 12, 29)) and tg.due_day() == date(2026, 12, 29)
+    at(2027, 1, 1, 9)
+    assert "Oy tugadi" in tg.offer_message(date(2026, 12, 31))
+    at(2026, 12, 29, 19, 59)
+    assert tg.due_day() == date(2026, 12, 28)
     assert "/oylik" in tg.offer_message(date(2026, 11, 28)) and "/yillik" not in tg.offer_message(date(2026, 11, 28))
-    assert tg.offer_message(date(2026, 12, 28)) is None and tg.offer_message(date(2026, 12, 30)) is None
+    assert tg.offer_message(date(2026, 12, 28)) is None
     # oy oxirida joriy davr, boshqa kunlarda oxirgi tugagan davr
     assert reports.default_period("month", date(2026, 12, 30)) == (2026, 12)
     assert reports.default_period("month", date(2027, 1, 1)) == (2026, 12)
@@ -497,7 +507,7 @@ def test_period_report(monkeypatch):
     sent, docs = [], []
     monkeypatch.setattr(tg, "send", lambda bot, chat_id, text: sent.append((chat_id, text)) or True)
     monkeypatch.setattr(tg, "send_document", lambda bot, chat_id, name, content, caption: docs.append((chat_id, name, content, caption)) or True)
-    monkeypatch.setattr(tg, "today_local", lambda: date(2026, 12, 29))
+    monkeypatch.setattr(tg, "now_local", lambda: datetime(2026, 12, 29, 20, 0, tzinfo=tg.TZ))
 
     def board(content):
         return [str(x) for r in load_workbook(io.BytesIO(content))["Dashboard"].iter_rows(values_only=True) for x in r if x is not None]
@@ -574,6 +584,8 @@ def test_period_report(monkeypatch):
         assert c.post("/api/internal/daily-report", headers={"X-Cron-Key": "cronkey"}).status_code == 200
         mine = [t for chat, t in sent if chat == 777]
         assert len(mine) == 2 and "/oylik" in mine[1] and "/yillik" in mine[1]
+        c.post("/api/internal/daily-report", headers={"X-Cron-Key": "cronkey"})
+        assert len([1 for chat, _ in sent if chat == 777]) == 2  # takror chaqiruv qayta yubormaydi
         W = {"X-Telegram-Bot-Api-Secret-Token": "whsecret"}
         for cmd in ("/oylik", "/yillik"):
             c.post("/api/telegram/report", json={"message": {"text": cmd, "chat": {"id": 777}}}, headers=W)
@@ -583,7 +595,7 @@ def test_period_report(monkeypatch):
         assert len(docs) == 2 and "ulaning" in sent[-1][1]  # ulanmagan chatga hisobot berilmaydi
 
         # oy tugagach yakuniy hisobot; oddiy kunda taklif yo'q
-        monkeypatch.setattr(tg, "today_local", lambda: date(2027, 1, 1))
+        monkeypatch.setattr(tg, "now_local", lambda: datetime(2027, 1, 1, 9, 0, tzinfo=tg.TZ))
         assert c.get("/api/store/dashboard", headers=H).json()["report_offers"] == []
         c.post("/api/telegram/report", json={"message": {"text": "/oylik", "chat": {"id": 777}}}, headers=W)
         assert docs[-1][1] == "hisobot-oylik-2026-12.xlsx" and "Yakuniy" in docs[-1][3]
@@ -593,3 +605,58 @@ def test_period_report(monkeypatch):
         assert len(docs) == 3 and "obuna faol emas" in sent[-1][1]
         c.delete("/api/superadmin/stores/rep1", headers=SA)
         c.delete("/api/superadmin/stores/rep2", headers=SA)
+
+
+def test_daily_report_schedule(monkeypatch):
+    import threading
+    from datetime import datetime
+
+    from sqlalchemy import select
+
+    import telegram_bot as tg
+    from db import SessionLocal
+    from models import TelegramLink
+
+    sent = []
+    monkeypatch.setattr(tg, "send", lambda bot, chat_id, text: sent.append((chat_id, text)) or True)
+    monkeypatch.setattr(tg, "bot_username", lambda bot: f"test_{bot}_bot")
+    at = lambda *a: monkeypatch.setattr(tg, "now_local", lambda: datetime(*a, tzinfo=tg.TZ))  # noqa: E731
+
+    def tick():  # jadvalning bitta aylanishi; xabarlar sonini qaytaradi
+        class Once(threading.Event):
+            def wait(self, timeout=None):
+                self.set()
+
+        before = len(sent)
+        tg.scheduler_loop(Once())
+        return [t for chat, t in sent[before:] if chat == 901]
+
+    with TestClient(app) as c:
+        H = _login_store(c, "sch1")
+        at(2026, 12, 27, 16, 0)
+        code = c.post("/api/store/bots/report/link-code", headers=H).json()["code"]
+        c.post("/api/telegram/report", json={"message": {"text": f"/start {code}", "chat": {"id": 901}}}, headers={"X-Telegram-Bot-Api-Secret-Token": "whsecret"})
+        assert tick() == []                      # yangi ulangan chatga eski kun hisoboti ketmaydi
+        at(2026, 12, 27, 19, 59)
+        assert tick() == []
+        at(2026, 12, 27, 20, 0)
+        out = tick()
+        assert len(out) == 1 and "27.12.2026" in out[0] and "Bugun savdo" in out[0]
+        assert tick() == []                      # server qayta ishga tushsa ham takrorlanmaydi
+        at(2026, 12, 29, 9, 0)                   # 28-dekabr 20:00 da server uxlab qolgan
+        out = tick()
+        assert len(out) == 1 and "28.12.2026" in out[0] and "Shu kuni savdo" in out[0]
+        at(2026, 12, 29, 20, 1)
+        out = tick()
+        assert len(out) == 2 and "/oylik" in out[1] and "/yillik" in out[1]
+        at(2026, 12, 30, 20, 1)
+        assert len(tick()) == 1                  # taklif oyiga bir marta
+        at(2027, 1, 30, 20, 1)
+        assert len(tick()) == 2
+        with SessionLocal() as db:
+            link = db.scalar(select(TelegramLink).where(TelegramLink.chat_id == 901))
+            assert link.last_report_day == date(2027, 1, 30) and link.last_offer == "2027-01"
+        c.patch("/api/superadmin/stores/sch1/block", headers=SA)
+        at(2027, 1, 31, 20, 1)
+        assert tick() == []
+        c.delete("/api/superadmin/stores/sch1", headers=SA)

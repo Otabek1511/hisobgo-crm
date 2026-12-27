@@ -13,11 +13,12 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time as _time
 from datetime import date, datetime, time, timedelta, timezone
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 import reports
@@ -34,6 +35,7 @@ _last_error: dict[str, str] = {}
 WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 CODE_TTL_MIN = 15
 LOW_STOCK = 10
+REPORT_HOUR = 20  # kunlik hisobot soati (Toshkent)
 _username_cache: dict[str, str] = {}
 
 
@@ -220,13 +222,24 @@ def notify_sale(store_id: str, data: dict) -> None:
 # ---------------------------------------------------------------------------
 # Kunlik hisobot
 # ---------------------------------------------------------------------------
+def now_local() -> datetime:
+    return datetime.now(TZ)
+
+
 def today_local() -> date:
-    return datetime.now(TZ).date()
+    return now_local().date()
+
+
+def due_day() -> date:
+    """Hisoboti yuborilgan bo'lishi kerak bo'lgan oxirgi kun: 20:00 dan keyin bugun, undan oldin kecha."""
+    now = now_local()
+    return now.date() if now.hour >= REPORT_HOUR else now.date() - timedelta(days=1)
 
 
 def build_daily_report(db: Session, store: StoreTenant, day: date) -> str:
     start = datetime.combine(day, time.min, tzinfo=TZ).astimezone(timezone.utc)
     end = start + timedelta(days=1)
+    word = "Bugun" if day == today_local() else "Shu kuni"  # kechikib yuborilgan hisobotda kun chalkashmasin
     in_day = (SaleReceipt.store_id == store.id, SaleReceipt.created_at >= start, SaleReceipt.created_at < end, SaleReceipt.refunded_at.is_(None))
 
     receipts = db.scalars(select(SaleReceipt).where(*in_day)).all()
@@ -242,7 +255,7 @@ def build_daily_report(db: Session, store: StoreTenant, day: date) -> str:
     tail += f"\n📒 Jami nasiya qarzi: <b>{uzs(debt_total)}</b>"
 
     if not receipts:
-        return head + "Bugun savdo bo'lmadi." + "\n" + tail
+        return head + f"{word} savdo bo'lmadi." + "\n" + tail
 
     total = sum(r.total_uzs for r in receipts)
     profit = sum(r.profit_uzs for r in receipts)
@@ -273,7 +286,7 @@ def build_daily_report(db: Session, store: StoreTenant, day: date) -> str:
         + "\n"
     )
     if by_method.get("Nasiya"):
-        body += f"\n📒 Bugun nasiyaga berildi: <b>{uzs(by_method['Nasiya'])}</b>\n"
+        body += f"\n📒 {word} nasiyaga berildi: <b>{uzs(by_method['Nasiya'])}</b>\n"
     if top:
         body += "\n🏆 <b>Eng ko'p sotilganlar:</b>\n" + "\n".join(
             f"{i}. {_e(n)} — {int(q)} dona ({uzs(s)})" for i, (n, q, s) in enumerate(top, 1)
@@ -285,18 +298,20 @@ def build_daily_report(db: Session, store: StoreTenant, day: date) -> str:
 # Oylik / yillik hisobot
 # ---------------------------------------------------------------------------
 def offer_message(day: date) -> str | None:
-    """Oy tugashiga roppa-rosa 2 kun qolganda bir marta yuboriladigan taklif."""
-    if reports.days_left(day) != reports.OFFER_DAYS_LEFT:
+    """`day` kunlik hisoboti bilan birga ketadigan taklif (oyning oxirgi kunlarida)."""
+    offers = reports.offers(day)
+    if not offers:
         return None
-    lines = [
-        f"• {o['title']} hisoboti: {'/oylik' if o['kind'] == 'month' else '/yillik'}" for o in reports.offers(day)
-    ]
-    what = "Oylik va yillik hisobotni" if len(lines) > 1 else "Oylik hisobotni"
-    return (
-        f"🗓 <b>Oy tugashiga {reports.OFFER_DAYS_LEFT} kun qoldi.</b>\n{what} Excel faylda chiqarib beraymi? Buyruqni bosing:\n\n"
-        + "\n".join(lines)
-        + "\n\nHozir olsangiz, bugungacha bo'lgan savdo kiradi. Oy tugagach shu buyruq yakuniy hisobotni beradi."
-    )
+    today = today_local()
+    left = reports.days_left(today)
+    if (today.year, today.month) != (day.year, day.month):  # server uxlab, hisobot yangi oyda ketdi
+        head, note = "Oy tugadi.", "Bu yakuniy hisobot."
+    else:
+        head = f"Oy tugashiga {left} kun qoldi." if left else "Bugun oyning oxirgi kuni."
+        note = "Hozir olsangiz, bugungacha bo'lgan savdo kiradi. Oy tugagach shu buyruq yakuniy hisobotni beradi."
+    what = "Oylik va yillik hisobotni" if len(offers) > 1 else "Oylik hisobotni"
+    lines = [f"• {o['title']} hisoboti: {'/oylik' if o['kind'] == 'month' else '/yillik'}" for o in offers]
+    return f"🗓 <b>{head}</b>\n{what} Excel faylda chiqarib beraymi? Buyruqni bosing:\n\n" + "\n".join(lines) + f"\n\n{note}"
 
 
 def send_period_report(db: Session, store: StoreTenant, chat_id: int, kind: str) -> bool:
@@ -316,26 +331,59 @@ def send_period_report(db: Session, store: StoreTenant, chat_id: int, kind: str)
     return send_document("report", chat_id, reports.filename(r), reports.to_xlsx(r), caption)
 
 
-def send_daily_reports(db: Session) -> dict:
-    day = today_local()
-    offer = offer_message(day)
+def _claim(db: Session, link_id: int, column, value) -> bool:
+    """Yuborishdan oldin bazada belgilaydi: ikki jarayon bir vaqtda ishlasa ham xabar bir marta ketadi."""
+    done = db.execute(
+        update(TelegramLink).where(TelegramLink.id == link_id, or_(column.is_(None), column < value)).values({column.key: value})
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    return done == 1
+
+
+def send_daily_reports(db: Session, day: date) -> dict:
+    """`day` uchun hali yuborilmagan kunlik hisobotlar va oy oxirida oylik hisobot taklifi."""
+    offer, month = offer_message(day), day.strftime("%Y-%m")
     sent = failed = stores_count = 0
     for store in db.scalars(select(StoreTenant)).all():
         if not _is_active(store):
             continue
-        links = chats_for(db, store.id, "report")
+        links = [x for x in chats_for(db, store.id, "report") if _claim(db, x.id, TelegramLink.last_report_day, day)]
         if not links:
             continue
         stores_count += 1
-        text = build_daily_report(db, store, day)
+        try:
+            text = build_daily_report(db, store, day)
+        except Exception:  # bitta do'kondagi xato boshqalarning hisobotini to'xtatmasin
+            log.exception("kunlik hisobot tuzilmadi (store=%s)", store.id)
+            db.rollback()
+            failed += len(links)
+            continue
         for link in links:
-            if send("report", link.chat_id, text):
-                sent += 1
-                if offer:
-                    send("report", link.chat_id, offer)
-            else:
+            if not send("report", link.chat_id, text):
                 failed += 1
+                continue
+            sent += 1
+            if offer and _claim(db, link.id, TelegramLink.last_offer, month):
+                send("report", link.chat_id, offer)
     return {"day": day.isoformat(), "stores": stores_count, "sent": sent, "failed": failed}
+
+
+def scheduler_loop(stop: threading.Event) -> None:
+    """Server ichidagi 20:00 jadvali. Server uxlab qolgan bo'lsa, uyg'onishi bilan o'tkazib yuborilgan kunni yuboradi.
+    Kun almashmaguncha bazaga murojaat qilinmaydi (Neon bekorga uyg'onmasin)."""
+    done = None
+    while not stop.is_set():
+        day = due_day()
+        if day != done:
+            try:
+                with SessionLocal() as db:
+                    log.warning("kunlik hisobot: %s", send_daily_reports(db, day))
+                done = day
+            except Exception:
+                log.exception("kunlik hisobot jadvalida xato, qayta uriniladi")
+                stop.wait(40)
+        stop.wait(20)
 
 
 # ---------------------------------------------------------------------------
@@ -382,7 +430,7 @@ def handle_update(db: Session, bot: str, update: dict) -> None:
             select(TelegramLink).where(TelegramLink.store_id == store.id, TelegramLink.bot == bot, TelegramLink.chat_id == chat_id)
         )
         if not exists:
-            db.add(TelegramLink(store_id=store.id, bot=bot, chat_id=chat_id, chat_title=title))
+            db.add(TelegramLink(store_id=store.id, bot=bot, chat_id=chat_id, chat_title=title, last_report_day=due_day()))
         db.commit()
         send(bot, chat_id, f"✅ Ulandi: <b>{_e(store.name)}</b>\nEndi bu chatga {ROLE_TEXT[bot]} yuboriladi.\nUzish: /stop")
     elif cmd == "/stop":

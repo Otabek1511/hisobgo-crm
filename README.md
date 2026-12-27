@@ -53,7 +53,7 @@ Ikkita bot (BotFather'da alohida yaratiladi):
 
 Sozlash (Render → `hisobgo-api` → Environment): `SALES_BOT_TOKEN`, `REPORT_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `CRON_KEY`. Keyin `admin.html` da **Webhooklarni sozlash** tugmasini bosing. Do'kon egasi CRM → **Botlar** bo'limidan bir martalik kod (15 daqiqa) oladi va Telegram'da `/start KOD` yuboradi (shaxsiy chat yoki guruh).
 
-20:00 jadvali: `.github/workflows/daily-report.yml` (GitHub Actions cron). GitHub repo → Settings → Secrets → Actions ga `API_URL` (`https://hisobgo-api.onrender.com`) va `CRON_KEY` (Render'dagi bilan bir xil) qo'shing. GitHub cron bir necha daqiqa kechikishi mumkin.
+20:00 jadvali server ichida ishlaydi (`telegram_bot.scheduler_loop`). Render bepul tarifida server uxlab qolmasligi uchun tashqi xizmat (cron-job.org) har kuni 19:55 va 19:58 da (Asia/Tashkent) `https://hisobgo-api.onrender.com/health` ga so'rov yuboradi. So'rov kelmasa, server keyingi uyg'onishida o'tkazib yuborilgan oxirgi kun hisobotini yuboradi. Har bir chatga bir kunlik hisobot faqat bir marta ketadi (`telegram_links.last_report_day`).
 
 ## Muhim eslatmalar
 

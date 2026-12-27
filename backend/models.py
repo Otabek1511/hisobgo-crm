@@ -219,6 +219,8 @@ class TelegramLink(Base):
     bot: Mapped[str] = mapped_column(String(10), nullable=False)  # sales | report
     chat_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
     chat_title: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    last_report_day: Mapped[date | None] = mapped_column(Date, nullable=True)  # oxirgi kunlik hisobot kuni: takror yuborilmaydi
+    last_offer: Mapped[str | None] = mapped_column(String(7), nullable=True)  # oylik hisobot taklif qilingan oy (YYYY-MM)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

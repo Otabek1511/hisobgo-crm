@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
@@ -71,6 +72,10 @@ _MIGRATIONS = [
     "ALTER TABLE sale_receipts ADD COLUMN IF NOT EXISTS seller_name VARCHAR(120) NOT NULL DEFAULT ''",
     "ALTER TABLE employees ADD COLUMN IF NOT EXISTS position VARCHAR(80) NOT NULL DEFAULT ''",
     "ALTER TABLE customers DROP COLUMN IF EXISTS cashback_uzs",
+    "ALTER TABLE telegram_links ADD COLUMN IF NOT EXISTS last_report_day DATE",
+    "ALTER TABLE telegram_links ADD COLUMN IF NOT EXISTS last_offer VARCHAR(7)",
+    # avvaldan ulangan chatlar: joylash paytida eski kun hisoboti ketib qolmasin, keyingi 20:00 dan boshlanadi
+    "UPDATE telegram_links SET last_report_day = CURRENT_DATE - 1 WHERE last_report_day IS NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_receipt_code ON sale_receipts (store_id, receipt_code)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_receipt_idem ON sale_receipts (store_id, idem_key)",
 ]
@@ -86,7 +91,11 @@ async def lifespan(_: FastAPI):
                     conn.execute(text(stmt))
             except Exception:
                 log.exception("Migratsiya bajarilmadi: %s", stmt)
+    stop = threading.Event()
+    if ENV != "test" and tg.configured("report"):
+        threading.Thread(target=tg.scheduler_loop, args=(stop,), name="daily-report", daemon=True).start()
     yield
+    stop.set()
 
 
 app = FastAPI(
@@ -1772,12 +1781,12 @@ def telegram_setup():
 
 @app.post("/api/internal/daily-report")
 def cron_daily_report(x_cron_key: str | None = Header(default=None), db: Session = Depends(get_db)):
-    """Har kuni 20:00 (Toshkent) tashqi jadval (GitHub Actions) chaqiradi."""
+    """Zaxira yo'l: ichki jadval (tg.scheduler_loop) ishlamasa qo'lda chaqiriladi. Yuborilgan hisobot takrorlanmaydi."""
     if not CRON_KEY:
         raise HTTPException(status_code=503, detail="CRON_KEY o'rnatilmagan")
     if not x_cron_key or not secrets.compare_digest(x_cron_key.encode(), CRON_KEY.encode()):
         raise HTTPException(status_code=403, detail="Forbidden")
-    return tg.send_daily_reports(db)
+    return tg.send_daily_reports(db, tg.due_day())
 
 
 def _bot_state(db: Session, store: StoreTenant, bot: str) -> dict:
